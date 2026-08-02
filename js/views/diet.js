@@ -1,7 +1,7 @@
 // views/diet.js - 复刻图1: 早餐 / 午餐 / 加餐 / 晚餐 + 4 时段卡 + FAB
 import { todayKey, getTargets, getMeals, addMeal, removeMeal, dayTotals, cycleType, SLOTS, slotOf, getWeights, addWeight, removeWeight, getLatestWeight } from '../store.js';
 import { html, readImageAsDataURL, compressImage, toast } from '../utils.js';
-import { analyzeFoodImage, hasApiKey } from '../ai.js';
+import { analyzeFoodImage, analyzeFoodText, hasApiKey } from '../ai.js';
 import { icon } from '../icons.js';
 
 export function render(root) {
@@ -262,14 +262,30 @@ function renderSlot(s, items) {
 
 function openManualModal(root, slotKey, prefill = {}) {
   const bg = document.createElement('div'); bg.className = 'modal-bg';
-  // 用 store 的 slotOf 推断时段, 也允许手动选
   const inferredSlot = prefill.source ? slotKey : slotKey;
   bg.innerHTML = `
     <div class="modal">
       <div class="grab"></div>
       <h3>${icon('food', 18)} 添加饮食</h3>
       ${prefill.imageDataUrl ? `<img src="${prefill.imageDataUrl}" style="width:100%;max-height:200px;object-fit:cover;border-radius:12px;margin-bottom:12px">` : ''}
-      <div class="field"><label>食物名称</label><input id="m_name" placeholder="如 鸡胸肉 200g" value="${html(prefill.name||'')}"></div>
+
+      <!-- 食物名称 + AI 按钮 -->
+      <div class="field">
+        <label>食物名称</label>
+        <input id="m_name" placeholder="如 鸡胸肉 200g · 牛肉面 · 燕麦粥 1 碗" value="${html(prefill.name||'')}">
+      </div>
+
+      <!-- 🤖 AI 智能计算 醒目卡片 -->
+      <button id="ai_fill" class="ai-fill-btn" type="button">
+        <span class="ai-spark">${icon('sparkle', 18)}</span>
+        <span class="ai-fill-text">
+          <span class="ai-fill-title">AI 智能计算</span>
+          <span class="ai-fill-sub">输入名称后点此, 自动算出热量/蛋白/碳水/脂肪/纤维</span>
+        </span>
+        <span class="ai-fill-arrow">→</span>
+      </button>
+      <div id="ai_status" class="ai-status" style="display:none"></div>
+
       <div class="row">
         <div class="field"><label>用餐时间</label><input id="m_time" type="time" value="${new Date().toTimeString().slice(0,5)}"></div>
         <div class="field"><label>归类到</label>
@@ -290,7 +306,7 @@ function openManualModal(root, slotKey, prefill = {}) {
         <div class="field"><label>脂肪 (克)</label><input id="m_f" type="number" value="${prefill.f||0}"></div>
       </div>
       <div class="field"><label>膳食纤维 (克)</label><input id="m_fiber" type="number" value="${prefill.fiber||0}"></div>
-      ${prefill.source ? `<div class="callout">${icon('sparkle', 16)} <div>数据来源: ${html(prefill.source)}</div></div>` : ''}
+      ${prefill.source ? `<div class="callout">${icon('sparkle', 16)} <div>数据来源: ${html(prefill.source)}${prefill.notes ? ' · ' + html(prefill.notes) : ''}</div></div>` : ''}
       <div class="row" style="margin-top:16px">
         <button id="cancel">${icon('x', 16)} 取消</button>
         <button class="primary" id="save">${icon('check', 16)} 保存</button>
@@ -300,6 +316,64 @@ function openManualModal(root, slotKey, prefill = {}) {
   document.body.appendChild(bg);
   bg.querySelector('#m_slot').value = inferredSlot;
   bg.querySelector('#cancel').onclick = () => { bg.remove(); toast('已取消', 'warn'); };
+
+  // 🤖 AI 填充逻辑
+  const aiBtn = bg.querySelector('#ai_fill');
+  const aiStatus = bg.querySelector('#ai_status');
+  aiBtn.onclick = async () => {
+    const name = bg.querySelector('#m_name').value.trim();
+    if (!name) {
+      toast('先在上方输入食物名称', 'warn', 2000);
+      bg.querySelector('#m_name').focus();
+      return;
+    }
+    aiBtn.disabled = true;
+    aiBtn.classList.add('loading');
+    aiStatus.style.display = 'flex';
+    aiStatus.className = 'ai-status loading';
+    aiStatus.innerHTML = `${icon('sparkle', 14)} <span>AI 正在分析中...</span>`;
+    try {
+      const r = await analyzeFoodText(name);
+      // 填入数据
+      bg.querySelector('#m_name').value = r.name || name;
+      bg.querySelector('#m_kcal').value = Math.round(r.kcal || 0);
+      bg.querySelector('#m_p').value    = +(r.protein_g || 0).toFixed(1);
+      bg.querySelector('#m_c').value    = +(r.carbs_g || 0).toFixed(1);
+      bg.querySelector('#m_f').value    = +(r.fat_g || 0).toFixed(1);
+      bg.querySelector('#m_fiber').value = +(r.fiber_g || 0).toFixed(1);
+      // 状态条
+      const badge = r.confidence === 'high' ? 'ok' : r.confidence === 'medium' ? 'warn' : 'err';
+      const conf = r.confidence === 'high' ? '高' : r.confidence === 'medium' ? '中' : '低';
+      aiStatus.className = `ai-status success`;
+      aiStatus.innerHTML = `
+        ${icon('check', 14)}
+        <div style="flex:1">
+          <div style="font-weight:600">已自动填充 · ${r.kcal} kcal · 置信度 <span class="tag ${badge}" style="padding:2px 6px;font-size:10px">${conf}</span></div>
+          <div style="font-size:11px;color:var(--muted);margin-top:2px">${html(r.notes || '')}</div>
+        </div>
+      `;
+      toast('AI 自动填充完成', 'ok');
+    } catch (e) {
+      aiStatus.className = 'ai-status error';
+      aiStatus.innerHTML = `${icon('x', 14)} <span>调用失败: ${html(e.message)}</span>`;
+      toast('AI 计算失败', 'err', 2500);
+    } finally {
+      aiBtn.disabled = false;
+      aiBtn.classList.remove('loading');
+    }
+  };
+
+  // 输入框实时变化: 已有 AI 数据时, 提示"修改名称后再次点击 AI 重新计算"
+  const nameInput = bg.querySelector('#m_name');
+  nameInput.addEventListener('input', () => {
+    const hasData = +bg.querySelector('#m_kcal').value > 0;
+    if (hasData) {
+      aiStatus.style.display = 'flex';
+      aiStatus.className = 'ai-status hint';
+      aiStatus.innerHTML = `${icon('sparkle', 14)} <span>名称已修改, 点击 AI 按钮可重新计算</span>`;
+    }
+  });
+
   bg.querySelector('#save').onclick = () => {
     const name = bg.querySelector('#m_name').value.trim() || '未命名';
     const time = bg.querySelector('#m_time').value;

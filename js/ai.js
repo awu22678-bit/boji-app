@@ -60,6 +60,158 @@ const FOOD_SYS = `你是营养师. 用户会给你一张食物照片. 你必须�
 }
 不要编造看不到的成分, 拿不准就标 low confidence 并在 notes 里写清楚.`;
 
+// ---------- 食物文本分析 (核心功能：用户输入"鸡胸肉 200g" → 自动算营养) ----------
+const FOOD_TEXT_SYS = `你是营养师. 用户会描述一道食物, 例如 "鸡胸肉 200g" 或 "一碗牛肉面".
+你需要根据常见食物营养数据库 (USDA / 中国食物成分表) 估算总营养.
+
+严格按 JSON 输出 (不要 Markdown 代码块):
+{
+  "name": "精炼中文名称, 必须包含份量信息 (如 '鸡胸肉 (水煮) 200g' 或 '白米饭 1 碗 (约 200g)')",
+  "portion_g": 估算克数(整数),
+  "kcal": 整数,
+  "protein_g": 保留1位小数,
+  "carbs_g": 保留1位小数,
+  "fat_g": 保留1位小数,
+  "fiber_g": 保留1位小数,
+  "confidence": "high|medium|low",
+  "notes": "一句话说明估算依据"
+}
+
+规则:
+• **名字必须包含份量** (克数/碗/个/杯等), 用户输入的份量原样保留在名字里
+• 名称标注烹饪方式 (水煮/清蒸/油炸/烤/红烧), 不要品牌
+• 克数优先看用户给的数量, 没给就按常见份量估算
+• 热量=蛋白×4 + 碳水×4 + 脂肪×9, 和自报卡路里有差异时以热量为准
+• 拿不准的字段 (比如纤维) 可以标注 0, 但在 notes 里说明
+• **不要编造**: 罕见食物标 low confidence`;
+
+// ---------- Mock 兜底 (无 API Key 时本地测试用) ----------
+const FOOD_MOCK = {
+  'default': { name: '粗略估算', portion_g: 100, kcal: 200, protein_g: 10, carbs_g: 20, fat_g: 8, fiber_g: 2, confidence: 'low', notes: 'Mock 数据, 未配置 API Key' },
+  '鸡胸肉': { name: '鸡胸肉 (水煮)', portion_g: 100, kcal: 165, protein_g: 31, carbs_g: 0, fat_g: 3.6, fiber_g: 0, confidence: 'high', notes: '鸡胸肉 100g, 去皮水煮' },
+  '牛肉': { name: '牛肉 (瘦)', portion_g: 100, kcal: 250, protein_g: 26, carbs_g: 0, fat_g: 15, fiber_g: 0, confidence: 'high', notes: '瘦牛肉 100g' },
+  '糙米': { name: '糙米饭', portion_g: 100, kcal: 112, protein_g: 2.6, carbs_g: 23, fat_g: 0.9, fiber_g: 1.8, confidence: 'high', notes: '糙米饭 100g' },
+  '米饭': { name: '白米饭', portion_g: 100, kcal: 116, protein_g: 2.6, carbs_g: 25.6, fat_g: 0.3, fiber_g: 0.4, confidence: 'high', notes: '白米饭 100g' },
+  '鸡蛋': { name: '鸡蛋 (水煮)', portion_g: 50, kcal: 78, protein_g: 6.3, carbs_g: 0.6, fat_g: 5.3, fiber_g: 0, confidence: 'high', notes: '水煮蛋 1 个 (约 50g)' },
+  '面包': { name: '全麦面包', portion_g: 100, kcal: 247, protein_g: 13, carbs_g: 41, fat_g: 3.4, fiber_g: 7, confidence: 'high', notes: '全麦面包 100g' },
+  '牛奶': { name: '全脂牛奶', portion_g: 100, kcal: 60, protein_g: 3.2, carbs_g: 4.7, fat_g: 3.3, fiber_g: 0, confidence: 'high', notes: '全脂牛奶 100ml' },
+  '酸奶': { name: '无糖酸奶', portion_g: 100, kcal: 59, protein_g: 3.5, carbs_g: 4, fat_g: 3.3, fiber_g: 0, confidence: 'high', notes: '无糖酸奶 100g' },
+  '苹果': { name: '苹果', portion_g: 100, kcal: 52, protein_g: 0.3, carbs_g: 14, fat_g: 0.2, fiber_g: 2.4, confidence: 'high', notes: '苹果 100g' },
+  '香蕉': { name: '香蕉', portion_g: 100, kcal: 89, protein_g: 1.1, carbs_g: 23, fat_g: 0.3, fiber_g: 2.6, confidence: 'high', notes: '香蕉 100g' },
+  '燕麦': { name: '燕麦 (煮)', portion_g: 100, kcal: 71, protein_g: 2.5, carbs_g: 12, fat_g: 1.5, fiber_g: 1.7, confidence: 'high', notes: '燕麦粥 100g (干燕麦 35g)' },
+  '红薯': { name: '红薯 (蒸)', portion_g: 100, kcal: 86, protein_g: 1.6, carbs_g: 20, fat_g: 0.2, fiber_g: 3, confidence: 'high', notes: '蒸红薯 100g' },
+  '土豆': { name: '土豆 (蒸)', portion_g: 100, kcal: 76, protein_g: 2, carbs_g: 17, fat_g: 0.1, fiber_g: 2.2, confidence: 'high', notes: '蒸土豆 100g' },
+  '西兰花': { name: '西兰花 (水煮)', portion_g: 100, kcal: 35, protein_g: 2.4, carbs_g: 7.2, fat_g: 0.4, fiber_g: 3.3, confidence: 'high', notes: '水煮西兰花 100g' },
+  '鸡腿': { name: '鸡腿 (烤)', portion_g: 100, kcal: 209, protein_g: 26, carbs_g: 0, fat_g: 11, fiber_g: 0, confidence: 'high', notes: '烤鸡腿 100g (去皮约 180 kcal)' },
+  '鱼': { name: '鱼 (蒸)', portion_g: 100, kcal: 110, protein_g: 22, carbs_g: 0, fat_g: 2.5, fiber_g: 0, confidence: 'medium', notes: '蒸鱼 100g (默认草鱼/鲈鱼)' },
+  '虾': { name: '虾 (水煮)', portion_g: 100, kcal: 95, protein_g: 22, carbs_g: 0.2, fat_g: 0.3, fiber_g: 0, confidence: 'high', notes: '水煮虾 100g' },
+  '豆腐': { name: '豆腐 (北豆腐)', portion_g: 100, kcal: 116, protein_g: 12, carbs_g: 2.2, fat_g: 7, fiber_g: 0.4, confidence: 'high', notes: '北豆腐 100g' },
+  '面条': { name: '面条 (煮)', portion_g: 100, kcal: 138, protein_g: 5, carbs_g: 25, fat_g: 2.1, fiber_g: 1.2, confidence: 'high', notes: '白面条 100g (煮熟)' },
+  '馒头': { name: '馒头', portion_g: 100, kcal: 223, protein_g: 7, carbs_g: 47, fat_g: 1.1, fiber_g: 1.5, confidence: 'high', notes: '馒头 100g (约 1.5 个)' },
+};
+
+function mockFoodAnalyze(text) {
+  // 从用户输入提取份量 (支持 "200g", "200克", "200 ml", "1 个", "2 碗")
+  const gm = text.match(/(\d+(?:\.\d+)?)\s*(g|克|ml|毫升)/i);
+  const pc = text.match(/(\d+(?:\.\d+)?)\s*(个|只|颗|粒|片|块|碗|杯|盘|份|条|根)/);
+  const portion_g = gm ? +gm[1] : 0;
+  const unitTxt = gm ? `${gm[1]}${gm[2].toLowerCase() === 'g' ? 'g' : gm[2]}` : (pc ? `${pc[1]} ${pc[2]}` : '');
+
+  // 每个食物"1 单位 = ? g" 参考表 (中国常见份量)
+  const UNIT_WEIGHTS = {
+    '鸡蛋': 50, '鸡胸肉': 100, '鸡腿': 100, '牛肉': 100, '鱼': 150, '虾': 80, '豆腐': 100,
+    '苹果': 200, '香蕉': 120, '米饭': 200, '糙米': 200, '面条': 200, '馒头': 80, '面包': 30,
+    '燕麦': 30, '红薯': 200, '土豆': 200, '西兰花': 150, '牛奶': 250, '酸奶': 150,
+  };
+  // "个/只/颗/粒/片" → 上面表
+  // "碗/杯" → 250ml/份
+  // "块/盘/份" → 默认 200g
+  const PIECE_UNIT = 1; // 个/只/颗/粒/片
+  const BOWL_UNIT = 250; // 碗/杯
+  const BLOCK_UNIT = 200; // 块/盘/份
+
+  // 关键词匹配
+  for (const [key, val] of Object.entries(FOOD_MOCK)) {
+    if (key === 'default') continue;
+    if (text.includes(key)) {
+      // 计算实际份量
+      let actualPortion = portion_g;
+      if (!actualPortion && pc) {
+        const u = pc[2];
+        const n = +pc[1];
+        if (['个','只','颗','粒','片'].includes(u)) actualPortion = n * (UNIT_WEIGHTS[key] || 100) * PIECE_UNIT;
+        else if (['碗','杯'].includes(u)) actualPortion = n * BOWL_UNIT;
+        else if (['块','盘','份'].includes(u)) actualPortion = n * BLOCK_UNIT;
+        else actualPortion = n * (UNIT_WEIGHTS[key] || 100);
+      }
+      if (!actualPortion) actualPortion = 100;
+
+      // 缩放到实际份量
+      const basePortion = val.portion_g || 100;
+      const scale = actualPortion / basePortion;
+      // 名字保留份量
+      const shortName = val.name.replace(/\s*\(.*?\)\s*/g, '');
+      const cooked = val.name.match(/\(([^)]+)\)/)?.[1] || '';
+      const finalUnit = unitTxt || `${actualPortion}g`;
+      const displayName = cooked ? `${shortName} (${cooked}) ${finalUnit}` : `${shortName} ${finalUnit}`;
+      return {
+        ...val,
+        name: displayName,
+        portion_g: actualPortion,
+        kcal: Math.round(val.kcal * scale),
+        protein_g: +(val.protein_g * scale).toFixed(1),
+        carbs_g: +(val.carbs_g * scale).toFixed(1),
+        fat_g: +(val.fat_g * scale).toFixed(1),
+        fiber_g: +(val.fiber_g * scale).toFixed(1),
+        notes: `${val.notes || ''} · ${actualPortion}g 份量`,
+        source: 'Mock',
+      };
+    }
+  }
+
+  // 没匹配: 用默认 100g 数据缩放
+  const base = FOOD_MOCK.default;
+  const scale = (portion_g || 100) / 100;
+  return {
+    name: text.slice(0, 20) || '未命名食物',
+    portion_g: portion_g || 100,
+    kcal: Math.round(base.kcal * scale),
+    protein_g: +(base.protein_g * scale).toFixed(1),
+    carbs_g: +(base.carbs_g * scale).toFixed(1),
+    fat_g: +(base.fat_g * scale).toFixed(1),
+    fiber_g: +(base.fiber_g * scale).toFixed(1),
+    confidence: 'low',
+    notes: `Mock 估算: ${text} (未匹配已知食物, 按 100g 通用数据缩放)`,
+    source: 'Mock',
+  };
+}
+
+export async function analyzeFoodText(text) {
+  if (!text || !text.trim()) throw new Error('请输入食物名称');
+
+  // 代理模式 (或配置错误) 时降级到 Mock
+  if (!hasApiKey()) {
+    console.warn('[ai] 无 API Key, 使用 Mock 数据');
+    return mockFoodAnalyze(text);
+  }
+
+  const { model } = cfg();
+  const data = await http(chatPath(), {
+    model,
+    messages: [
+      { role: 'system', content: FOOD_TEXT_SYS },
+      { role: 'user', content: text },
+    ],
+    response_format: { type: 'json_object' },
+    temperature: 0.2,
+  });
+  const txt = data?.choices?.[0]?.message?.content || '{}';
+  let parsed;
+  try { parsed = JSON.parse(txt); }
+  catch { throw new Error('模型未返回合法 JSON: ' + txt.slice(0, 200)); }
+  return { ...parsed, source: 'DeepSeek' };
+}
+
 export async function analyzeFoodImage(dataUrl) {
   const { vision } = cfg();
   const data = await http(chatPath(), {
