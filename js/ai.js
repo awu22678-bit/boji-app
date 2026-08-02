@@ -195,42 +195,58 @@ export async function analyzeFoodText(text) {
     return mockFoodAnalyze(text);
   }
 
-  const { model } = cfg();
-  const data = await http(chatPath(), {
-    model,
-    messages: [
-      { role: 'system', content: FOOD_TEXT_SYS },
-      { role: 'user', content: text },
-    ],
-    response_format: { type: 'json_object' },
-    temperature: 0.2,
-  });
-  const txt = data?.choices?.[0]?.message?.content || '{}';
-  let parsed;
-  try { parsed = JSON.parse(txt); }
-  catch { throw new Error('模型未返回合法 JSON: ' + txt.slice(0, 200)); }
-  return { ...parsed, source: 'DeepSeek' };
+  // API 调用: 失败时降级到 Mock (代理 501/网络错误/超时 都走 Mock)
+  try {
+    const { model } = cfg();
+    const data = await http(chatPath(), {
+      model,
+      messages: [
+        { role: 'system', content: FOOD_TEXT_SYS },
+        { role: 'user', content: text },
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0.2,
+    });
+    const txt = data?.choices?.[0]?.message?.content || '{}';
+    let parsed;
+    try { parsed = JSON.parse(txt); }
+    catch { throw new Error('模型未返回合法 JSON: ' + txt.slice(0, 200)); }
+    return { ...parsed, source: 'DeepSeek' };
+  } catch (err) {
+    // 任何 API 错误都降级到 mock, 保证功能可用
+    console.warn('[ai] API 调用失败, 降级到 Mock:', err.message);
+    const mock = mockFoodAnalyze(text);
+    return { ...mock, source: 'Mock (API 失败: ' + (err.message || '').slice(0, 80) + ')' };
+  }
 }
 
 export async function analyzeFoodImage(dataUrl) {
-  const { vision } = cfg();
-  const data = await http(chatPath(), {
-    model: vision,
-    messages: [
-      { role: 'system', content: FOOD_SYS },
-      { role: 'user', content: [
-        { type: 'text', text: '请分析这张食物图片的营养成分.' },
-        { type: 'image_url', image_url: { url: dataUrl } }
-      ]}
-    ],
-    response_format: { type: 'json_object' },
-    temperature: 0.2,
-  });
-  const txt = data?.choices?.[0]?.message?.content || '{}';
-  let parsed;
-  try { parsed = JSON.parse(txt); }
-  catch { throw new Error('模型未返回合法 JSON: ' + txt.slice(0, 200)); }
-  return parsed;
+  if (!hasApiKey()) {
+    return { ...mockFoodAnalyze('图片分析'), source: 'Mock (无 API Key)' };
+  }
+  try {
+    const { vision } = cfg();
+    const data = await http(chatPath(), {
+      model: vision,
+      messages: [
+        { role: 'system', content: FOOD_SYS },
+        { role: 'user', content: [
+          { type: 'text', text: '请分析这张食物图片的营养成分.' },
+          { type: 'image_url', image_url: { url: dataUrl } }
+        ]}
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0.2,
+    });
+    const txt = data?.choices?.[0]?.message?.content || '{}';
+    let parsed;
+    try { parsed = JSON.parse(txt); }
+    catch { throw new Error('模型未返回合法 JSON: ' + txt.slice(0, 200)); }
+    return { ...parsed, source: parsed.source || 'DeepSeek (Vision)' };
+  } catch (err) {
+    console.warn('[ai] 图片识别失败, 降级到 Mock:', err.message);
+    return { ...mockFoodAnalyze('图片分析'), source: 'Mock (API 失败)' };
+  }
 }
 
 // ---------- 联网搜索 (Tavily, 支持代理模式) ----------
