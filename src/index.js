@@ -6,20 +6,25 @@
 
 export default {
   async fetch(request, env, ctx) {
-    const url = new URL(request.url);
+    try {
+      const url = new URL(request.url);
 
-    // 1) /api/chat -> DeepSeek
-    if (url.pathname === "/api/chat" || url.pathname === "/api/vision") {
-      return handleChat(request, env);
+      // 1) /api/chat -> DeepSeek
+      if (url.pathname === "/api/chat" || url.pathname === "/api/vision") {
+        return await handleChat(request, env);
+      }
+
+      // 2) /api/tavily -> Tavily 搜索代理
+      if (url.pathname === "/api/tavily") {
+        return await handleTavily(request, env);
+      }
+
+      // 3) 其它 -> 静态资源
+      return env.ASSETS.fetch(request);
+    } catch (err) {
+      console.log("[main] uncaught:", err.message, err.stack);
+      return cors(json({ error: { message: "internal error: " + err.message } }, 500));
     }
-
-    // 2) /api/tavily -> Tavily 搜索代理
-    if (url.pathname === "/api/tavily") {
-      return handleTavily(request, env);
-    }
-
-    // 3) 其它 -> 静态资源
-    return env.ASSETS.fetch(request);
   },
 };
 
@@ -27,22 +32,32 @@ export default {
 async function handleChat(request, env) {
   if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }));
   if (request.method !== "POST") return cors(json({ error: { message: "method not allowed" } }, 405));
+  console.log("[chat] env.DEEPSEEK_KEY=", env.DEEPSEEK_KEY ? `${env.DEEPSEEK_KEY.slice(0,4)}...(${env.DEEPSEEK_KEY.length})` : "undefined");
   if (!env.DEEPSEEK_KEY) return cors(json({ error: { message: "DEEPSEEK_KEY not set" } }, 500));
 
   let body;
   try { body = await request.json(); }
-  catch { return cors(json({ error: { message: "invalid json" } }, 400)); }
+  catch (e) { return cors(json({ error: { message: "invalid json: " + e.message } }, 400)); }
 
-  const r = await fetch("https://api.deepseek.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${env.DEEPSEEK_KEY}`,
-    },
-    body: JSON.stringify(body),
-  });
+  console.log("[chat] forward to DeepSeek, body keys:", Object.keys(body||{}));
+  let r;
+  try {
+    r = await fetch("https://api.deepseek.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${env.DEEPSEEK_KEY}`,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    console.log("[chat] fetch failed:", e.message);
+    return cors(json({ error: { message: "upstream fetch failed: " + e.message } }, 502));
+  }
 
+  console.log("[chat] upstream status:", r.status);
   const text = await r.text();
+  console.log("[chat] upstream body (first 200):", text.slice(0, 200));
   return cors(new Response(text, {
     status: r.status,
     headers: { "Content-Type": r.headers.get("Content-Type") || "application/json" },
