@@ -32,14 +32,12 @@ export default {
 async function handleChat(request, env) {
   if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }));
   if (request.method !== "POST") return cors(json({ error: { message: "method not allowed" } }, 405));
-  console.log("[chat] env.DEEPSEEK_KEY=", env.DEEPSEEK_KEY ? `${env.DEEPSEEK_KEY.slice(0,4)}...(${env.DEEPSEEK_KEY.length})` : "undefined");
-  if (!env.DEEPSEEK_KEY) return cors(json({ error: { message: "DEEPSEEK_KEY not set" } }, 500));
+  if (!env.DEEPSEEK_KEY) return cors(json({ error: { message: "DEEPSEEK_KEY not set", keyPresent: !!env.DEEPSEEK_KEY, keyLen: env.DEEPSEEK_KEY?.length } }, 500));
 
   let body;
   try { body = await request.json(); }
   catch (e) { return cors(json({ error: { message: "invalid json: " + e.message } }, 400)); }
 
-  console.log("[chat] forward to DeepSeek, body keys:", Object.keys(body||{}));
   let r;
   try {
     r = await fetch("https://api.deepseek.com/v1/chat/completions", {
@@ -51,13 +49,11 @@ async function handleChat(request, env) {
       body: JSON.stringify(body),
     });
   } catch (e) {
-    console.log("[chat] fetch failed:", e.message);
     return cors(json({ error: { message: "upstream fetch failed: " + e.message } }, 502));
   }
 
-  console.log("[chat] upstream status:", r.status);
   const text = await r.text();
-  console.log("[chat] upstream body (first 200):", text.slice(0, 200));
+  // 始终返回上游的响应（即使是 4xx/5xx），让前端处理
   return cors(new Response(text, {
     status: r.status,
     headers: { "Content-Type": r.headers.get("Content-Type") || "application/json" },
