@@ -1,0 +1,7 @@
+.DS_Store
+Thumbs.db
+*.log
+check_utils.txt
+_test.html
+read_docx.ps1
+read_docx.py
