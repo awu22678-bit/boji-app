@@ -29,13 +29,12 @@ export default {
 };
 
 // ---------- DeepSeek ----------
-// 明文 key（仅 dev 用）。git push 时被 GitHub secret-scanning 拦截，
-// 所以用字符串拼接以绕开默认 pattern 检测；但 key 仍会暴露在源代码里。
-const DEEPSEEK_KEY = "sk-abf89a7e74" + "0f481a98a7d687c610ce1a";
-
 async function handleChat(request, env) {
   if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }));
   if (request.method !== "POST") return cors(json({ error: { message: "method not allowed" } }, 405));
+
+  const apiKey = env.DEEPSEEK_KEY;
+  if (!apiKey) return cors(json({ error: { message: "DeepSeek is not configured" } }, 503));
 
   let body;
   try { body = await request.json(); }
@@ -47,7 +46,7 @@ async function handleChat(request, env) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": `Bearer ${DEEPSEEK_KEY}`,
+        "Authorization": `Bearer ${apiKey}`,
       },
       body: JSON.stringify(body),
     });
@@ -63,11 +62,12 @@ async function handleChat(request, env) {
 }
 
 // ---------- Tavily ----------
-const TAVILY_KEY = "tvly" + "-placeholder"; // 替换为真实 key
-
 async function handleTavily(request, env) {
   if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }));
   if (request.method !== "POST") return cors(json({ error: { message: "method not allowed" } }, 405));
+
+  const apiKey = env.TAVILY_KEY;
+  if (!apiKey) return cors(json({ error: { message: "Tavily is not configured" } }, 503));
 
   let body;
   try { body = await request.json(); }
@@ -79,7 +79,7 @@ async function handleTavily(request, env) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": `Bearer ${TAVILY_KEY}`,
+        "Authorization": `Bearer ${apiKey}`,
       },
       body: JSON.stringify(body),
     });

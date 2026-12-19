@@ -1,0 +1,9 @@
+# The Worker serves assets from the repository root.
+.env*
+.dev.vars*
+.wrangler/
+.git/
+node_modules/
+src/
+functions/
+wrangler.toml

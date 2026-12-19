@@ -1,8 +1,10 @@
 // Cloudflare Pages Function: DeepSeek 代理
-// 客户端请求:  POST /api/chat           → 转发到 /v1/chat/completions
-//              POST /api/vision         → 转发到 /v1/chat/completions (兼容别名)
-// 环境变量 DEEPSEEK_KEY 在 Cloudflare Dashboard → Settings → Environment variables 设置
+// POST /api/chat 转发到 /v1/chat/completions。
+// 在 Cloudflare Pages 项目的 Variables and Secrets 中配置 DEEPSEEK_KEY。
 export async function onRequestPost({ request, env }) {
+  const apiKey = env.DEEPSEEK_KEY;
+  if (!apiKey) return json({ error: { message: 'DeepSeek is not configured' } }, 503);
+
   let body;
   try { body = await request.json(); } catch { return json({ error: { message: 'invalid json' } }, 400); }
 
@@ -11,7 +13,7 @@ export async function onRequestPost({ request, env }) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${env.DEEPSEEK_KEY}`,
+      'Authorization': `Bearer ${apiKey}`,
     },
     body: JSON.stringify(body),
   });

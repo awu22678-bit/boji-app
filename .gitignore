@@ -5,3 +5,8 @@ check_utils.txt
 _test.html
 read_docx.ps1
 read_docx.py
+
+# Local Cloudflare credentials
+.env*
+.dev.vars*
+.wrangler/
