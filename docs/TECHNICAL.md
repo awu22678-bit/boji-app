@@ -1,8 +1,6 @@
 # 薄肌｜技术实现与部署
 
-## 项目描述
-
-移动端单页应用，组合日常记录、本地数据持久化与可选的模型服务。静态版可体验基础流程，启用 AI 服务时可使用 Cloudflare Pages Functions。
+原生 JavaScript 单页应用。本地存储由浏览器维护，AI 功能可以通过 Cloudflare Worker 或 Pages Functions 转发。
 
 ## 系统架构
 
@@ -20,10 +18,18 @@
 
 ## 部署
 
-1. 将仓库连接到 Cloudflare Pages，部署静态文件，输出目录指向项目根目录。
-2. 在 Pages 环境变量中设置 `DEEPSEEK_KEY`，启用 Tavily 时设置 `TAVILY_KEY`。
-3. 前端的模型 Base URL 配置为 `/api`，对应 `functions/api/` 下的 Pages Functions。
-4. 对外开放前配置访问控制和请求限额。上游密钥通过托管服务的环境变量维护。
+| 部署方式 | 代理入口 | 服务端绑定 |
+| --- | --- | --- |
+| Cloudflare Workers | [src/index.js](../src/index.js)，使用 [wrangler.toml](../wrangler.toml) | Worker 的 `DEEPSEEK_KEY` Secret。使用 Tavily 时另设 `TAVILY_KEY` |
+| Cloudflare Pages | [functions/api/](../functions/api/) | Pages 项目的 `DEEPSEEK_KEY` Secret。使用 Tavily 时另设 `TAVILY_KEY` |
+
+在 Cloudflare 控制台的 **Settings → Variables and Secrets** 添加 Secret，保存后部署最新代码。Pages 项目按实际使用的环境配置，通常先设 Production。浏览器设置中的模型 Base URL 使用 `/api`。Secret 值保存在服务端，无需填入浏览器。
+
+使用 Worker 时，可在仓库根目录运行 `npx wrangler secret put DEEPSEEK_KEY`，在提示中输入新密钥，再运行 `npx wrangler deploy` 部署当前代码。当前代理未实现用户鉴权和配额，向多人开放前需要配置访问控制与调用限额。
+
+## 密钥轮换
+
+如果密钥曾进入 Git 提交，在 [DeepSeek API Keys](https://platform.deepseek.com/api_keys) 撤销旧密钥，再创建新密钥并写入对应的 Cloudflare Secret。更新代码不会使历史中的密钥失效。
 
 ## 验证
 
